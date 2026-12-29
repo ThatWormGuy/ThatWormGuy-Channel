@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "platform": "MyTube",
+  "owner": "ThatWormGuy",
+  "repo": "ThatWormGuy-Channel",
+  "creator": "ThatWormGuy",
+  "name": "ThatWormGuy's MyTube",
+  "title": "ThatWormGuy's MyTube",
+  "description": "i am worm hello, i make modpak and very cewl code sumtimes",
+  "site": "https://thatwormguy.github.io/ThatWormGuy-Channel/",
+  "pages": "https://thatwormguy.github.io/ThatWormGuy-Channel/",
+  "accent": "#0c25d9",
+  "theme": "dark",
+  "layout": "grid",
+  "listed": true,
+  "legacyReleases": [],
+  "frames": {},
+  "releasePlayback": []
+}
