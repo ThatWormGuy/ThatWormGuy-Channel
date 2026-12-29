@@ -1,0 +1,23 @@
+name: MyTube Automod
+
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  moderate-comment:
+    if: ${{ github.event.issue.pull_request == null && (startsWith(github.event.issue.title, 'video:') || startsWith(github.event.issue.title, 'post:') || startsWith(github.event.issue.title, 'playlist:')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out automod config
+        uses: actions/checkout@v4
+
+      - name: Moderate comment
+        run: python3 .github/scripts/mytube_automod.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MYTUBE_AUTOMOD_CONFIG: .github/mytube-automod.json

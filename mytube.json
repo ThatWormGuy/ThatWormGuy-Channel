@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "platform": "MyTube",
+  "owner": "",
+  "repo": "",
+  "creator": "",
+  "name": "MyTube",
+  "title": "MyTube",
+  "description": "",
+  "site": "",
+  "pages": "",
+  "accent": "#ff2542",
+  "theme": "dark",
+  "layout": "grid",
+  "listed": false,
+  "legacyReleases": [],
+  "frames": {}
+}
