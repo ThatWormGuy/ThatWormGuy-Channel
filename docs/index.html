@@ -331,6 +331,27 @@ body:not(.theater) .vertical .stage:not(:fullscreen) {aspect-ratio:auto;height:m
   .tools a {display:none}
 }
 
+.photos {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;border-radius:12px;overflow:hidden;margin-top:14px}
+.photos.count-1 {display:block}
+.photos.count-3,.photos.count-5,.photos.count-6 {grid-template-columns:repeat(3,minmax(0,1fr))}
+.photos button {padding:0;width:100%;border-radius:0;cursor:zoom-in}
+.photos img {width:100%;aspect-ratio:16/10;object-fit:cover;display:block;background:#101012}
+.photos.count-1 img {max-height:500px;aspect-ratio:auto;object-fit:contain}
+.photos button:hover img {opacity:.85}
+#photoViewer {padding:0;width:min(1100px,96vw);max-height:96dvh;background:#111;color:white}
+#photoViewer::backdrop {background:#000d}
+.photo-frame>img {display:block;width:100%;max-height:78dvh;object-fit:contain}
+.photo-frame>.round {position:absolute;top:10px;right:10px;background:#111c}
+.photo-frame>.row {padding:12px;justify-content:space-between;gap:12px}
+.photo-frame p {text-align:center;flex:1;overflow-wrap:anywhere}
+
+#copyEmbed {margin-top:10px}
+body.embedded {overflow:hidden;background:#000}
+.embedded header,.embedded #rail,.embedded #status,.embedded .watch>:not(.stage),.embedded #theater,.embedded #next {display:none}
+body.embedded main {margin:0;padding:0}
+.embedded #content,.embedded .watch {display:block;max-width:none;margin:0;padding:0}
+body.embedded .watch .stage,body.embedded .vertical .stage:not(:fullscreen) {position:relative;width:100%;height:100vh;height:100dvh;max-height:none;border-radius:0;aspect-ratio:auto}
+
 /* Add your channel styles here. Republish with setup_channel.py. */
 
 </style>
@@ -372,11 +393,20 @@ body:not(.theater) .vertical .stage:not(:fullscreen) {aspect-ratio:auto;height:m
     <noscript>Turn on JavaScript to browse MyTube.</noscript>
   </main>
   <div id="toast" role="status" hidden></div>
+  <dialog id="photoViewer" aria-label="Post pictures">
+    <div class="photo-frame">
+      <button data-dismiss class="round" aria-label="Close photos" data-icon="close"></button>
+      <img alt="">
+      <div class="row"><button data-step="-1" aria-label="Previous photo">&#8592;</button>
+        <p role="status"></p><button data-step="1" aria-label="Next photo">&#8594;</button></div>
+    </div>
+  </dialog>
   <dialog id="shareDialog" aria-labelledby="shareHeading">
     <div class="row"><h2 id="shareHeading">Share</h2><button class="round push" aria-label="Close" data-icon="close" id="closeShare"></button></div>
     <div class="row"><input aria-label="Share link" id="link" readonly><button class="primary" id="copy">Copy</button></div>
     <label id="startLabel"><input type="checkbox" id="startAt"> Start at <span></span></label>
     <label id="cardLabel"><input type="checkbox" id="shareCard"> Use share card for Discord</label>
+    <button id="copyEmbed" hidden>Copy embed code</button>
   </dialog>
 <script>
 const bundledFrames = {};
@@ -404,7 +434,6 @@ const THEME_COLORS = {
   midnight: "#000000"
 };
 const THEME_STORAGE_KEY = themeKey;
-const LIKE_COUNTS_STORAGE_KEY = "mytube-counts:" + MYTUBE_CONFIG.commentsRepo;
 const LIKED_COOKIE_NAME = profile.legacyReleases?.length ? "videos_liked_items" : "mytube-liked-"+profile.owner+"-"+profile.repo;
 const RELEASES_CACHE_VERSION = 2;
 const RELEASES_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -517,32 +546,6 @@ function writeLikedKeys(keys) {
     localStorage.setItem(LIKED_COOKIE_NAME, data);
     if (data.length < 3900) writeCookie(LIKED_COOKIE_NAME, data);
   } catch { /* Storage may be blocked. */ }
-}
-
-function readLikeCounts() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(LIKE_COUNTS_STORAGE_KEY) || "{}");
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeLikeCounts(counts) {
-  try {
-    localStorage.setItem(LIKE_COUNTS_STORAGE_KEY, JSON.stringify(counts));
-  } catch {
-    // The button still changes visually even if storage is unavailable.
-  }
-}
-
-function localLikeState(item) {
-  const key = likeKey(item);
-  const likedKeys = readLikedKeys();
-  const liked = likedKeys.has(key);
-  const counts = readLikeCounts();
-  const savedCount = Math.max(0, Number(counts[key]) || 0);
-  return { key, liked, count: liked ? Math.max(1, savedCount) : savedCount };
 }
 
 function applyLibraryMeta() {
@@ -666,6 +669,7 @@ function pickAssets(assets) {
   return {
     video: videos[0] || null,
     thumbnail: thumbnails[0] || null,
+    pictures: thumbnails,
     captions
   };
 }
@@ -744,6 +748,12 @@ function releaseToContentPart(release) {
     originalUrl: releaseVideoUrl,
     videoName: assets.video ? assets.video.name : "",
     videoSize: assets.video ? assets.video.size : 0,
+    images: type==="post" ? (Array.isArray(metadata.images) ? metadata.images :
+      assets.pictures.map(image=>({assetName:image.name}))).slice(0,6).flatMap(pic=>{
+        const url = assets.pictures.find(asset=>asset.name===pic?.assetName)?.browser_download_url;
+        if (typeof url!=="string" || !/^https:\/\//i.test(url)) return [];
+        return [{url,alt:typeof pic?.alt==="string" ? pic.alt.slice(0,300) : ""}];
+      }) : [],
     frame: assets.thumbnail ? "" : legacy,
     thumbnailUrl: assets.thumbnail ? assets.thumbnail.browser_download_url : poster,
     captions: captionsForAssets(metadata, assets),
@@ -1047,7 +1057,8 @@ function watch(item, playOnOpen) {
   const index = list.findIndex(i=>i.id===item.id);
   const upcoming = index < 0 ? list : list.slice(index+1);
   const listMode = !!playlist || requested === "all";
-  const recommendations = listMode ? upcoming : upcoming.concat(list.slice(0,Math.max(0,index)));
+  const recommendations = document.body.classList.contains("embedded") ? [] :
+    listMode ? upcoming : upcoming.concat(list.slice(0,Math.max(0,index)));
   const next = recommendations[0];
   const autoKey = listMode ? "autoplayList" : "autoplay";
   const chapters = item.chapters.map(c=>`<button data-seek="${c.start}"><span>${formatTime(c.start)}</span> ${h(c.title)}</button>`).join("");
@@ -1477,6 +1488,127 @@ function renderComments(item) {
 
 </script>
 <script>
+"use strict";
+// The web key identifies this public Firebase app. Database rules authorize each change.
+// Use a separate anonymous session per creator. Only a single video's undo receipt
+// can cross between that creator and the viewer's own Nexus library.
+const videoLikes = (() => {
+  const database = "https://tmt-nexus-likes-default-rtdb.firebaseio.com";
+  const webKey = "AIzaSyDQ7pyinPrpbZp-dpOe1bg1keoV1f8XlTw";
+  const prefix = "mytube:vote:1:";
+  const pending = new Map(), sessions = new Map(), memory = new Map();
+  const channelKey = slug => slug.toLowerCase().replaceAll(".","~").replace("/","!");
+  const eligible = (slug,item) => /^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(slug) &&
+    ["video","short"].includes(item?.type) && /^[a-z0-9_-]{1,100}$/.test(item.id);
+  const path = (slug,item) => channelKey(slug)+"/"+item.type+":"+item.id;
+  const receipt = value => /^[a-zA-Z0-9_-]{1,128}$/.test(value?.uid||"") &&
+    /^[0-9a-f]{32}$/.test(value?.key||"") ? {uid:value.uid,key:value.key} : null;
+  function read(key) {
+    try { return JSON.parse(localStorage.getItem(prefix+key)) || memory.get(key) || {} }
+    catch { return memory.get(key) || {} }
+  }
+  function save(key,value) {
+    memory.set(key,value);
+    try { localStorage.setItem(prefix+key,JSON.stringify(value)) } catch {}
+  }
+  async function api(url, options={}) {
+    const response = await fetch(url,{cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",
+      signal:AbortSignal.timeout(12000),...options});
+    if (!response.ok) throw new Error("Like service returned "+response.status);
+    return response.status===204 ? null : response.json();
+  }
+  async function session(channel) {
+    const key = "session:"+channel;
+    const old = read(key);
+    if (old.expires>Date.now()+90000) return old;
+    if (sessions.has(channel)) return sessions.get(channel);
+    const task = (async()=>{
+      const data = old.refresh ? await api("https://securetoken.googleapis.com/v1/token?key="+webKey,
+        {method:"POST",body:new URLSearchParams({grant_type:"refresh_token",refresh_token:old.refresh})}) :
+        await api("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key="+webKey,
+        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({returnSecureToken:true})});
+      const user = {uid:data.localId || data.user_id, token:data.idToken || data.id_token,
+        refresh:data.refreshToken || data.refresh_token,expires:Date.now()+1000*Number(data.expiresIn || data.expires_in)};
+      if (!user.uid || !user.token || !user.refresh) throw Error("Anonymous login failed");
+      save(key,user);
+      return user;
+    })();
+    sessions.set(channel,task);
+    try { return await task } finally { sessions.delete(channel) }
+  }
+  async function submit(key,value) {
+    if (!!value.proof===value.on && !value.attempt) return value.proof;
+    const user = await session(key.split("/")[0]);
+    const auth = "?auth="+encodeURIComponent(user.token);
+    const ledger = "ledger/"+key+"/";
+    const existing = await api(database+"/"+ledger+"by/"+user.uid+".json"+auth);
+    if (value.on && existing) return {uid:user.uid,key:existing};
+    const proof = value.on ? {uid:user.uid,key:crypto.randomUUID().replaceAll("-","")} :
+      value.proof || (existing ? {uid:user.uid,key:existing} : null);
+    if (!proof || (!value.on && proof.uid===user.uid && !existing)) return null;
+    await api(database+"/.json"+auth+"&print=silent",{
+      method:"PATCH", keepalive:true,headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        ["counts/"+key]:{".sv":{increment:value.on?1:-1}},
+        [ledger+"last"]:proof,
+        [ledger+"by/"+proof.uid]:value.on?proof.key:null
+      })
+    });
+    return value.on ? proof : null;
+  }
+  // Coalesce rapid toggles while retaining the final intent across offline reloads.
+  function flush(key) {
+    if (pending.has(key)) return pending.get(key);
+    const task = (async()=>{
+      while (read(key).dirty) {
+        const value=read(key);
+        save(key,{...value,attempt:true});
+        const proof=await submit(key,value);
+        const next=read(key);
+        save(key,{...next,proof,attempt:false,dirty:next.on!==!!proof});
+        window.dispatchEvent(new CustomEvent("votesynced",{detail:key}));
+      }
+    })();
+    pending.set(key,task);
+    task.catch(()=>window.dispatchEvent(new Event("votepending"))).finally(()=>pending.delete(key));
+    return task;
+  }
+  function vote(slug,item,liked) {
+    if (!eligible(slug,item)) return;
+    const key=path(slug,item), old=read(key);
+    if (Math.abs(old.liked||0)>Math.abs(liked)) return;
+    save(key,{...old,liked,on:liked>0,dirty:true});
+    flush(key);
+  }
+  function accept(slug,item,liked,proof) {
+    if (!eligible(slug,item) || !liked || (liked>0 && !receipt(proof))) return;
+    const key=path(slug,item), old=read(key);
+    if (old.dirty && liked<0 && Math.abs(liked)>Math.abs(old.liked||0)) {
+      vote(slug,item,liked);
+      return;
+    }
+    if (!old.dirty && Math.abs(liked)>=Math.abs(old.liked||0))
+      save(key,{liked,on:liked>0,proof:receipt(proof)});
+  }
+  function retry() {
+    try {
+      for (const k of Object.keys(localStorage)) {
+        if (!k.startsWith(prefix)) continue;
+        const key=k.slice(prefix.length);
+        if (read(key).dirty) flush(key);
+      }
+    } catch {}
+  }
+  window.addEventListener("online",retry);
+  retry();
+  return {vote,accept,channelKey,eligible,path,
+    proof:(slug,item)=>receipt(read(path(slug,item)).proof),
+    totals:()=>api(database+"/counts.json"),
+    count:(slug,item)=>api(database+"/counts/"+path(slug,item)+".json")};
+})();
+
+</script>
+<script>
 // A creator only exchanges its own public video activity with the Nexus window.
 // File previews, blocked popups and sites without Nexus keep their local library.
 const activity = (() => {
@@ -1486,6 +1618,7 @@ const activity = (() => {
     url && new URL(url).origin===location.origin && location.protocol==="https:");
   let peer, initialized = false;
   const isVideo = item => playable(item) && isVisibleItem(item);
+  const ranked = item => hosted && profile.listed && isVideo(item) && videoLikes.eligible(slug,item);
 
   function attributes(key,href) {
     if (!hosted || !["directory","history","liked"].includes(key)) {
@@ -1506,12 +1639,13 @@ const activity = (() => {
       if (!liked && !track) continue;
       rows.push({
         type:item.type,id:item.id,title:item.title,liked,watched:track?.at || 0,
+        proof:liked>0 && ranked(item) ? videoLikes.proof(slug,item) : null,
         time:track?.time || 0,duration:track?.duration || item.totalDuration || 0,
         thumbnail:item.frame ? `https://raw.githubusercontent.com/${slug}/HEAD/assets/${item.frame}.jpg` :
           item.thumbnailUrl?.startsWith("https://") ? item.thumbnailUrl : ""
       });
     }
-    peer.postMessage({kind:"mytube:activity",slug,rows,full,
+    peer.postMessage({kind:"mytube:activity",slug,rows,full,sharedLikes:true,
       cleared:read("historyCleared",0)},nexus);
   }
 
@@ -1521,6 +1655,7 @@ const activity = (() => {
     for (const [key,track] of Object.entries(history)) if (track.at <= cleared) delete history[key];
     for (const row of data.rows) {
       const key = likeKey(row);
+      if (profile.listed) videoLikes.accept(slug,row,row.liked,row.proof);
       if (Math.abs(row.liked)>Math.abs(updates[key] || 0)) {
         updates[key] = row.liked;
         if (row.liked>0) likes.add(key);
@@ -1575,17 +1710,41 @@ const activity = (() => {
 
   function ready() {
     initialized = true;
-    if (hosted && window!==parent) parent.postMessage({kind:"mytube:ready",slug},nexus);
+    if (hosted && window!==parent && !document.body.classList.contains("embedded")) {
+      parent.postMessage({kind:"mytube:ready",slug},nexus);
+    }
     send(undefined,true);
   }
+  let counterRequest=0;
+  function updateCount(item) {
+    if (!item || !ranked(item)) return;
+    const request=++counterRequest;
+    const key = videoLikes.path(slug,item);
+    videoLikes.count(slug,item).then(value=>{
+      const count = document.querySelector("[data-votes]");
+      if (request===counterRequest && count && count.dataset.votes===key && (value===null || Number.isSafeInteger(value))) {
+        count.textContent = (value || 0).toLocaleString();
+      }
+    }).catch(()=>{});
+  }
+  document.addEventListener("visibilitychange",()=>{ if (!document.hidden) updateCount(state.active) });
+  window.addEventListener("votesynced",event=>{
+    const item=state.visible.find(i=>isVideo(i) && videoLikes.path(slug,i)===event.detail);
+    if (item) {
+      send([item]);
+      if (state.active===item) updateCount(item);
+    }
+  });
+  window.addEventListener("votepending",()=>toast("Saved here. Will retry syncing your like when online."));
   return {
-    attributes,follow,ready,
+    attributes,follow,ready,ranked,updateCount,
     record(item) { send([item]) },
     like(item,liked) {
       if (!isVideo(item)) return;
       const updates = read("likeUpdates",{});
       updates[likeKey(item)] = liked ? Date.now() : -Date.now();
       save("likeUpdates",updates);
+      if (ranked(item)) videoLikes.vote(slug,item,updates[likeKey(item)]);
       send([item]);
     },
     clear() { save("historyCleared",Date.now()); send() }
@@ -1624,7 +1783,9 @@ function read(key, fallback) {
 }
 function save(key, value) {
   try { localStorage.setItem(storagePrefix + key, JSON.stringify(value)) }
-  catch { toast("Browser storage is unavailable. Changes won’t be saved.") }
+  catch {
+    if (!document.body.classList.contains("embedded")) toast("Browser storage is unavailable. Changes won’t be saved.");
+  }
 }
 function relativeDate(value) {
   const seconds = (Date.now() - Date.parse(value))/1000;
@@ -1684,11 +1845,47 @@ function thumb(item) {
     ${pct > 0 ? `<i style="width:${pct}%"></i>` : ""}
   </div>`;
 }
+function photoGrid(item,preview=false) {
+  if (!item.images?.length) return "";
+  const pictures = item.images.map((photo,index)=>{
+    const label = photo.alt || "Photo "+(index+1)+" of "+item.images.length;
+    const image = `<img loading="lazy" alt="${h(label)}" src="${h(photo.url)}">`;
+    return preview ? image : `<button data-photo="${index}" aria-label="Expand ${h(label)}">${image}</button>`;
+  });
+  return `<div class="photos count-${item.images.length}">${pictures.join("")}</div>`;
+}
+function viewPhoto(index) {
+  const photos = state.active?.images;
+  if (!photos?.[index]) return;
+  const dialog = $("#photoViewer");
+  const show = step=>{
+    index = (index+photos.length+step)%photos.length;
+    const photo = photos[index];
+    const image = dialog.querySelector("img");
+    image.src = photo.url;
+    image.alt = photo.alt || "Post photo "+(index+1);
+    dialog.querySelector("p").textContent = (index+1)+" / "+photos.length+(photo.alt?"  "+photo.alt:"");
+  };
+  for (const button of dialog.querySelectorAll("[data-step]")) {
+    button.hidden = photos.length===1;
+    button.onclick = ()=>show(Number(button.dataset.step));
+  }
+  dialog.onkeydown = event=>{
+    if (event.key==="ArrowRight" || event.key==="ArrowLeft") {
+      event.preventDefault();
+      show(event.key==="ArrowRight"?1:-1);
+    }
+  };
+  dialog.onclick = event=>{ if (event.target===dialog || event.target.closest("[data-dismiss]")) dialog.close() };
+  dialog.onclose = ()=>dialog.querySelector("img").removeAttribute("src");
+  show(0);
+  dialog.showModal();
+}
 function card(item,list = "") {
   const url = h(queueLink(item,list));
   if (item.type === "post") return `<a class="post-card" data-nav href="${url}">
     <div class="row">${channelAvatar()}<strong>${channel}</strong><span>${relativeDate(item.createdAt)}</span></div>
-    <h3>${h(item.title)}</h3><p>${h(item.description)}</p></a>`;
+    <h3>${h(item.title)}</h3><p>${h(item.description)}</p>${photoGrid(item,true)}</a>`;
   return `<article class="card ${item.type}">
     <a data-nav href="${url}">${thumb(item)}
       <div class="card-info"><h3>${h(item.title)}</h3>
@@ -1761,9 +1958,12 @@ function library() {
 }
 function actionButtons(item) {
   const key = h(item.id);
-  const {liked} = localLikeState(item);
+  const liked = readLikedKeys().has(likeKey(item));
   const saved = read("later",[]).includes(likeKey(item));
-  return `<button data-like="${key}" aria-pressed="${liked}" title="Liked videos on this browser">${icon("liked", liked)}${liked?"Liked":"Like"}</button>
+  const shared = activity.ranked(item);
+  const count = shared ? `<span data-votes="${h(videoLikes.path(MYTUBE_CONFIG.commentsRepo,item))}"></span>` : "";
+  if (shared) queueMicrotask(()=>activity.updateCount(item));
+  return `<button data-like="${key}" aria-pressed="${liked}" title="${shared?"Counts toward Popular channels on Nexus":"Liked videos on this browser"}">${icon("liked", liked)}${liked?"Liked":"Like"}${count}</button>
     <button data-share="${key}">${icon("share")}Share</button>
     ${playable(item) ? `<button data-save="${key}" aria-pressed="${saved}" title="Watch later">${icon(saved?"check":"bookmark")}${saved?"Saved":"Save"}</button>` : ""}`;
 }
@@ -1774,7 +1974,7 @@ function actions(item) {
 function detail(item) {
   const list = item.type === "playlist" ? playlistItems(item) : [];
   $("#content").innerHTML = `<div class="article"><h1>${h(item.title)}</h1>${actions(item)}
-    <div class="description"><strong>${formatDate(item.createdAt)}</strong><p>${h(item.description)}</p></div>
+    <div class="description"><strong>${formatDate(item.createdAt)}</strong><p>${h(item.description)}</p>${photoGrid(item)}</div>
     ${item.type === "playlist" ? (list.length ? playAll(list,item.id)+grid(list,item.id) : "<p>No public videos in this playlist.</p>") : ""}
     <section id="comments"></section></div>`;
 }
@@ -1785,7 +1985,19 @@ function openShare(item) {
   $("#startLabel").hidden = !canTime;
   $("#startLabel span").textContent = formatTime(currentTime);
   $("#cardLabel").hidden = !item || !playable(item) || !!item.scheduledAt;
-  $("#startAt").checked = $("#shareCard").checked = false;
+  $("#startAt").checked = false;
+  $("#shareCard").checked = !$("#cardLabel").hidden;
+  const embed = $("#copyEmbed");
+  embed.hidden = !item || !playable(item);
+  embed.onclick = async()=>{
+    const url = new URL(absoluteItemUrl(item));
+    url.searchParams.set("embed","1");
+    if ($("#startAt").checked) url.searchParams.set("t",currentTime);
+    const ratio = item.type==="short" ? "9/16" : "16/9";
+    const markup = `<iframe src="${h(url.href)}" title="${h(item.title)}" style="width:100%;aspect-ratio:${ratio};border:0" allow="picture-in-picture" allowfullscreen></iframe>`;
+    try { await copyText(markup); dialog.close(); toast("Embed code copied") }
+    catch { $("#link").value = markup; $("#link").select() }
+  };
   dialog.onchange = event => {
     if (event?.target === $("#startAt")) $("#shareCard").checked = false;
     else $("#startAt").checked = false;
@@ -1793,6 +2005,17 @@ function openShare(item) {
       (item ? absoluteItemUrl(item) : MYTUBE_CONFIG.siteBaseUrl) + ($("#startAt").checked ? "&t="+currentTime : "");
   };
   dialog.onchange();
+  // Scheduled releases and old channels may not have a published static card.
+  if ($("#shareCard").checked) {
+    const url = $("#link").value;
+    fetch(url,{method:"HEAD",cache:"no-cache"}).then(r=>{
+      if (r.status===404 && dialog.open && $("#link").value===url) {
+        $("#shareCard").checked = false;
+        dialog.onchange();
+        toast("Share preview is not live yet. Using the channel link.");
+      }
+    }).catch(()=>{});
+  }
   $("#copy").onclick = async () => {
     try { await copyText($("#link").value); dialog.close(); toast("Link copied") }
     catch { $("#link").select() }
@@ -1809,9 +2032,6 @@ function toggleList(item,like) {
   if (like) {
     writeLikedKeys(keys);
     activity.like(item,!remove);
-    const counts = readLikeCounts();
-    counts[key] = remove ? 0 : 1;
-    writeLikeCounts(counts);
   } else save("later",remove ? [...keys] : [key,...read("later",[])]);
   toast((remove ? "Removed from " : "Added to ") + (like ? "Liked videos" : "Watch later"));
   if (item === state.active) $(".buttons").innerHTML = actionButtons(item);
@@ -1831,6 +2051,7 @@ function showOptions(button,item) {
   menu.querySelector("button").focus({preventScroll:true});
 }
 function route(play = false) {
+  $("#photoViewer")?.close();
   player?.destroy();
   player = null;
   document.body.classList.remove("drawer","theater","searching");
@@ -1843,6 +2064,8 @@ function route(play = false) {
   state.active = id && state.items.find(i => i.id === id && !isFutureDate(i.scheduledAt));
   state.visible = state.items.filter(isVisibleItem);
   document.body.classList.toggle("detail",!!id);
+  const embedded = p.get("embed")==="1" && !!state.active && playable(state.active);
+  document.body.classList.toggle("embedded",embedded);
   drawRail();
   if (!id) library();
   else if (state.active) {
@@ -1850,7 +2073,7 @@ function route(play = false) {
     applyItemMeta(item);
     if (playable(item)) player = watch(item, play === true);
     else detail(item);
-    renderComments(item);
+    if (!embedded) renderComments(item);
   } else $("#content").innerHTML = '<div class="empty">This item is unavailable.</div>';
 }
 function navigate(url, play = false) {
@@ -1891,6 +2114,7 @@ document.addEventListener("click",event => {
   const button = target.closest("button");
   if (!button) return;
   const d = button.dataset;
+  if ("photo" in d) viewPhoto(Number(d.photo));
   if ("more" in d) showOptions(button,byId(d.more));
   if ("like" in d) toggleList(byId(d.like),true);
   if ("save" in d) toggleList(byId(d.save),false);
